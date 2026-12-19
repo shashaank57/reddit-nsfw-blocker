@@ -3,7 +3,6 @@
     enabled: true,
     strictMode: false,
     blockedSubreddits: [],
-    whitelistedProfiles: [],
     isPro: true,
     lockEnabled: false
   };
@@ -15,12 +14,11 @@
 
   // Load settings from storage
   chrome.storage.local.get(
-    ['enabled', 'strictMode', 'blockedSubreddits', 'whitelistedProfiles', 'isPro', 'lockEnabled'],
+    ['enabled', 'strictMode', 'blockedSubreddits', 'isPro', 'lockEnabled'],
     (data) => {
       if (data.enabled !== undefined) settings.enabled = data.enabled;
       if (data.strictMode !== undefined) settings.strictMode = data.strictMode;
       if (data.blockedSubreddits !== undefined) settings.blockedSubreddits = data.blockedSubreddits;
-      if (data.whitelistedProfiles !== undefined) settings.whitelistedProfiles = data.whitelistedProfiles;
       if (data.isPro !== undefined) settings.isPro = data.isPro;
       if (data.lockEnabled !== undefined) settings.lockEnabled = data.lockEnabled;
 
@@ -52,16 +50,6 @@
     if (changes.blockedSubreddits !== undefined) {
       settings.blockedSubreddits = changes.blockedSubreddits.newValue || [];
       if (settings.enabled) {
-        onURLChange();
-        scanPage();
-      }
-    }
-    if (changes.whitelistedProfiles !== undefined) {
-      settings.whitelistedProfiles = changes.whitelistedProfiles.newValue || [];
-      if (isWhitelistedProfile(window.location.pathname) && pageBlocked) {
-        removeOverlay();
-        pageBlocked = false;
-      } else if (settings.enabled && !isWhitelistedProfile(window.location.pathname)) {
         onURLChange();
         scanPage();
       }
@@ -191,44 +179,6 @@
     return Boolean(settings.isPro && settings.lockEnabled);
   }
 
-  function isWhitelistedProfile(pathname) {
-    const user = extractUsername((pathname || '').toLowerCase());
-    if (!user) return false;
-    return Array.isArray(settings.whitelistedProfiles) &&
-      settings.whitelistedProfiles.some((u) => (u || '').trim().toLowerCase() === user);
-  }
-
-  function allowProfile(username) {
-    if (!username || isLockActive()) return;
-    const clean = username.trim().toLowerCase().replace(/^\/?(user|u)\//i, '');
-    if (!clean) return;
-
-    const updatedWhitelist = Array.isArray(settings.whitelistedProfiles)
-      ? [...settings.whitelistedProfiles]
-      : [];
-    if (!updatedWhitelist.some((u) => (u || '').toLowerCase() === clean)) {
-      updatedWhitelist.push(clean);
-    }
-
-    const updatedBlocklist = Array.isArray(settings.blockedSubreddits)
-      ? settings.blockedSubreddits.filter((s) => (s || '').trim().toLowerCase().replace(/^(\/)?(r|u|user)\//i, '') !== clean)
-      : [];
-
-    settings.whitelistedProfiles = updatedWhitelist;
-    settings.blockedSubreddits = updatedBlocklist;
-
-    chrome.storage.local.set(
-      {
-        whitelistedProfiles: updatedWhitelist,
-        blockedSubreddits: updatedBlocklist
-      },
-      () => {
-        removeOverlay();
-        pageBlocked = false;
-      }
-    );
-  }
-
   function checkURLAndAPI() {
     if (!settings.enabled) return;
     const pathname = window.location.pathname.toLowerCase();
@@ -251,14 +201,7 @@
       }
     }
 
-    // B. Skip blocking for user-whitelisted profiles (false flags)
-    if (isWhitelistedProfile(pathname)) {
-      return;
-    }
-
-
-
-    // C. Check Reddit Subreddit official API via background service worker
+    // B. Check Reddit Subreddit official API via background service worker
     const currentSub = extractSubredditName(pathname);
     if (currentSub && (!pageBlocked || currentSub !== currentSubredditChecked)) {
       currentSubredditChecked = currentSub;
@@ -287,15 +230,16 @@
     return 'NSFW Subreddit or User Profile detected (18+ content).';
   }
 
+  function hasTruthyAttribute(el, attr) {
+    if (!el || !el.hasAttribute(attr)) return false;
+    const val = (el.getAttribute(attr) || '').trim().toLowerCase();
+    return val !== 'false' && val !== '0';
+  }
+
   function scanPage() {
     if (pageBlocked || !settings.enabled) return;
 
     const pathname = window.location.pathname.toLowerCase();
-
-    // Respect user-whitelisted profiles (false flags)
-    if (isWhitelistedProfile(pathname)) {
-      return;
-    }
 
     // A. Check Meta Tags in <head> for adult page indicator
     const nsfwMeta = document.querySelector(
@@ -313,10 +257,8 @@
     const shredditApp = document.querySelector('shreddit-app');
     if (shredditApp) {
       if (
-        shredditApp.hasAttribute('over18') ||
-        shredditApp.hasAttribute('is-nsfw') ||
-        shredditApp.getAttribute('is-nsfw') === 'true' ||
-        shredditApp.getAttribute('over18') === 'true'
+        hasTruthyAttribute(shredditApp, 'over18') ||
+        hasTruthyAttribute(shredditApp, 'is-nsfw')
       ) {
         triggerPageBlock(getNSFWBlockReason(pathname));
         return;
@@ -325,17 +267,15 @@
 
     // C. Check Subreddit & User Profile Level NSFW & Over18 Selectors
     const pageNSFWSelectors = [
-      'shreddit-app[over18]',
-      'shreddit-app[is-nsfw]',
-      'shreddit-app[is-nsfw="true"]',
-      'shreddit-subreddit-header[nsfw]',
-      'shreddit-subreddit-header[is-nsfw]',
-      'shreddit-subreddit-header[is-nsfw="true"]',
+      'shreddit-app[over18]:not([over18="false"]):not([over18="0"])',
+      'shreddit-app[is-nsfw]:not([is-nsfw="false"]):not([is-nsfw="0"])',
+      'shreddit-subreddit-header[nsfw]:not([nsfw="false"]):not([nsfw="0"])',
+      'shreddit-subreddit-header[is-nsfw]:not([is-nsfw="false"]):not([is-nsfw="0"])',
       'shreddit-profile-header[is-nsfw="true"]',
-      'shreddit-profile-header[over18]',
+      'shreddit-profile-header[over18]:not([over18="false"]):not([over18="0"])',
       'button[data-testid="nsfw-profile-icon-button"]',
       'svg[data-testid="nsfw-profile-icon"]',
-      'shreddit-experience-tree[over18]',
+      'shreddit-experience-tree[over18]:not([over18="false"]):not([over18="0"])',
       'faceplate-modal[id*="over18"]',
       'button[data-testid="over18-continue-button"]',
       'body.over18',
@@ -365,7 +305,7 @@
     // Check if on an 18+ User Profile main feed (e.g. /user/username/)
     if (isUserProfile && !isSinglePostPage) {
       const userNSFWHeader = document.querySelector(
-        'button[data-testid="nsfw-profile-icon-button"], svg[data-testid="nsfw-profile-icon"], shreddit-profile-header[is-nsfw="true"], shreddit-profile-header[over18]'
+        'button[data-testid="nsfw-profile-icon-button"], svg[data-testid="nsfw-profile-icon"], shreddit-profile-header[is-nsfw="true"], shreddit-profile-header[over18]:not([over18="false"]):not([over18="0"])'
       );
       if (userNSFWHeader) {
         triggerPageBlock(getNSFWBlockReason(pathname));
@@ -416,7 +356,7 @@
       }
 
       const subHeader = document.querySelector('shreddit-subreddit-header');
-      if (subHeader && (subHeader.hasAttribute('is-nsfw') || subHeader.getAttribute('is-nsfw') === 'true' || subHeader.hasAttribute('nsfw'))) {
+      if (subHeader && (hasTruthyAttribute(subHeader, 'is-nsfw') || hasTruthyAttribute(subHeader, 'nsfw'))) {
         triggerPageBlock(getNSFWBlockReason(pathname));
         return;
       }
@@ -449,7 +389,9 @@
     const webComponents = document.querySelectorAll('shreddit-app, shreddit-subreddit-header, shreddit-async-loader');
     for (const comp of webComponents) {
       if (comp.shadowRoot) {
-        const shadowNSFW = comp.shadowRoot.querySelector('[is-nsfw="true"], [over18], [nsfw], #over18-notice');
+        const shadowNSFW = comp.shadowRoot.querySelector(
+          '[is-nsfw="true"], [over18]:not([over18="false"]):not([over18="0"]), [nsfw]:not([nsfw="false"]):not([nsfw="0"]), #over18-notice'
+        );
         if (shadowNSFW) {
           triggerPageBlock('NSFW Subreddit detected inside component view.');
           return;
@@ -457,8 +399,8 @@
       }
     }
 
-    // E. Scan page script state for embedded "over18":true or "isNsfw":true (Only on specific subreddit / post pages)
-    if (!isSearchOrFeed) {
+    // E. Scan page script state for embedded "over18":true or "isNsfw":true (Only on specific subreddit / post pages, not user profiles)
+    if (!isSearchOrFeed && !isUserProfile) {
       const scripts = document.querySelectorAll('script');
       for (const script of scripts) {
         const text = script.textContent;
@@ -686,19 +628,34 @@
       feedbackLink.appendChild(feedbackSvg);
       feedbackLink.appendChild(feedbackText);
 
+      const isFirefox = navigator.userAgent.toLowerCase().includes('firefox');
+      const reviewLink = document.createElement('a');
+      reviewLink.href = isFirefox
+        ? 'https://addons.mozilla.org/firefox/addon/reddit-nsfw-adult-blocker/reviews/'
+        : 'https://github.com/shashaank57/reddit-nsfw-blocker';
+      reviewLink.target = '_blank';
+      reviewLink.rel = 'noopener noreferrer';
+      reviewLink.className = 'rnb-btn rnb-btn-review';
+
+      const reviewSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      reviewSvg.setAttribute('width', '16');
+      reviewSvg.setAttribute('height', '16');
+      reviewSvg.setAttribute('viewBox', '0 0 24 24');
+      reviewSvg.setAttribute('fill', 'currentColor');
+      const reviewPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      reviewPath.setAttribute('d', 'M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z');
+      reviewSvg.appendChild(reviewPath);
+      const reviewText = document.createTextNode(' Leave a Review ↗');
+      reviewLink.appendChild(reviewSvg);
+      reviewLink.appendChild(reviewText);
+
       btnGroup.appendChild(homeLink);
 
-      const blockedUser = extractUsername(window.location.pathname);
-      if (blockedUser) {
-        if (isLockActive()) {
-          btnGroup.appendChild(createLockNotice());
-        } else {
-          btnGroup.appendChild(createUnblockProfileButton(blockedUser));
-        }
-      } else if (isLockActive()) {
+      if (isLockActive()) {
         btnGroup.appendChild(createLockNotice());
       }
 
+      btnGroup.appendChild(reviewLink);
       btnGroup.appendChild(kofiLink);
       btnGroup.appendChild(feedbackLink);
       overlay.appendChild(btnGroup);
@@ -722,16 +679,13 @@
         descEl.textContent = lastBlockReason;
       }
 
-      // Keep unblock button / lock notice synced with current profile & lock state
+      // Keep lock notice synced with current lock state
       const btnGroup = overlay.querySelector('.rnb-btn-group');
       if (btnGroup) {
-        const existingUnblock = btnGroup.querySelector('.rnb-btn-unblock');
         const existingLock = btnGroup.querySelector('.rnb-lock-notice');
         const homeBtn = btnGroup.querySelector('.rnb-btn-primary');
-        const blockedUser = extractUsername(window.location.pathname);
 
         if (isLockActive()) {
-          if (existingUnblock) existingUnblock.remove();
           if (!existingLock) {
             const notice = createLockNotice();
             if (homeBtn && homeBtn.nextSibling) {
@@ -740,58 +694,11 @@
               btnGroup.appendChild(notice);
             }
           }
-        } else {
-          if (existingLock) existingLock.remove();
-          if (blockedUser) {
-            if (!existingUnblock) {
-              const btn = createUnblockProfileButton(blockedUser);
-              if (homeBtn && homeBtn.nextSibling) {
-                btnGroup.insertBefore(btn, homeBtn.nextSibling);
-              } else {
-                btnGroup.appendChild(btn);
-              }
-            } else if (existingUnblock.getAttribute('data-user') !== blockedUser) {
-              existingUnblock.replaceWith(createUnblockProfileButton(blockedUser));
-            }
-          } else if (existingUnblock) {
-            existingUnblock.remove();
-          }
+        } else if (existingLock) {
+          existingLock.remove();
         }
       }
     }
-  }
-
-  function createUnblockProfileButton(username) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'rnb-btn rnb-btn-unblock';
-    btn.setAttribute('data-user', username);
-
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('width', '16');
-    svg.setAttribute('height', '16');
-    svg.setAttribute('viewBox', '0 0 24 24');
-    svg.setAttribute('fill', 'none');
-    svg.setAttribute('stroke', 'currentColor');
-    svg.setAttribute('stroke-width', '2');
-    svg.setAttribute('stroke-linecap', 'round');
-    svg.setAttribute('stroke-linejoin', 'round');
-    const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-    rect.setAttribute('x', '3');
-    rect.setAttribute('y', '11');
-    rect.setAttribute('width', '18');
-    rect.setAttribute('height', '11');
-    rect.setAttribute('rx', '2');
-    rect.setAttribute('ry', '2');
-    const shackle = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    shackle.setAttribute('d', 'M7 11V7a5 5 0 0 1 9.9-1');
-    svg.appendChild(rect);
-    svg.appendChild(shackle);
-
-    btn.appendChild(svg);
-    btn.appendChild(document.createTextNode(` Unblock & Allow u/${username}`));
-    btn.addEventListener('click', () => allowProfile(username));
-    return btn;
   }
 
   function createLockNotice() {

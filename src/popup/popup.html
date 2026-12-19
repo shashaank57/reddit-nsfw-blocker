@@ -15,7 +15,7 @@
       </div>
       <div class="title-group">
         <h1>Reddit NSFW Blocker</h1>
-        <span class="version-badge">v1.1.0</span>
+        <span class="version-badge">v1.1.1</span>
       </div>
     </div>
   </div>
@@ -61,26 +61,13 @@
         </div>
       </div>
 
-      <!-- Allowed Profiles (False Flag Whitelist) Section -->
-      <div class="section-row">
-        <span class="row-title">Allowed Profiles</span>
-        <span class="row-desc">Allow profiles flagged by mistake (e.g. your own)</span>
-        <div class="input-group">
-          <input type="text" id="profile-input" placeholder="Username (e.g. u/yourname)">
-          <button id="add-profile-btn">Allow</button>
-        </div>
-        <div class="tag-container" id="profile-tags">
-          <!-- Dynamically populated -->
-        </div>
-      </div>
-
       <!-- Pro Password Lock Section -->
       <div class="section-row pro-section" id="pro-section">
         <div class="pro-header">
           <span class="row-title">Password Lock</span>
           <span class="pro-badge" id="pro-badge">PRO</span>
         </div>
-        <span class="row-desc" id="lock-status-desc">Prevent disabling protection or unblocking profiles</span>
+        <span class="row-desc" id="lock-status-desc">Prevent disabling protection or editing your blocklist</span>
 
         <!-- Non-Pro State -->
         <div id="pro-upsell" class="lock-box">
@@ -107,7 +94,7 @@
 
         <!-- Pro Locked State (Enter Password to Unlock) -->
         <div id="lock-active" class="lock-box hidden">
-          <div class="locked-banner">Settings &amp; unblocking are locked</div>
+          <div class="locked-banner">Settings are locked</div>
           <div id="unlock-request-panel" class="lock-subpanel">
             <div class="input-group">
               <input type="password" id="unlock-password-input" placeholder="Enter password to unlock" autocomplete="current-password">

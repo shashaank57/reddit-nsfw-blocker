@@ -5,9 +5,6 @@ document.addEventListener('DOMContentLoaded', () => {
   const subredditInput = document.getElementById('subreddit-input');
   const addBtn = document.getElementById('add-btn');
   const subTagsContainer = document.getElementById('sub-tags');
-  const profileInput = document.getElementById('profile-input');
-  const addProfileBtn = document.getElementById('add-profile-btn');
-  const profileTagsContainer = document.getElementById('profile-tags');
   const blockCountEl = document.getElementById('block-count');
   const resetStatsBtn = document.getElementById('reset-stats-btn');
   const ratingBar = document.getElementById('rating-bar');
@@ -45,7 +42,6 @@ document.addEventListener('DOMContentLoaded', () => {
   const lockFeedback = document.getElementById('lock-feedback');
 
   let blockedSubreddits = [];
-  let whitelistedProfiles = [];
   let savedStrictMode = false;
   let isEnabled = true;
   let isPro = true;
@@ -78,19 +74,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function isLockActive() {
     return Boolean(isPro && lockEnabled);
-  }
-
-  function normalizeProfile(raw) {
-    if (window.RNBAuth && typeof window.RNBAuth.normalizeProfileName === 'function') {
-      return window.RNBAuth.normalizeProfileName(raw);
-    }
-    return (raw || '')
-      .trim()
-      .toLowerCase()
-      .replace(/^https?:\/\/(www\.|old\.|new\.)?reddit\.com\//i, '')
-      .replace(/^\/?(user|u)\//i, '')
-      .replace(/[/?#].*$/, '')
-      .trim();
   }
 
   function showLockFeedback(message, isSuccess = false) {
@@ -179,8 +162,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
     subredditInput.disabled = locked;
     addBtn.disabled = locked;
-    profileInput.disabled = locked;
-    addProfileBtn.disabled = locked;
     resetStatsBtn.disabled = locked;
 
     // Pro section state
@@ -194,21 +175,20 @@ document.addEventListener('DOMContentLoaded', () => {
     if (locked) {
       proBadge.textContent = 'LOCKED';
       proBadge.classList.add('locked');
-      lockStatusDesc.textContent = 'Enter your password to change protection or unblock profiles';
+      lockStatusDesc.textContent = 'Enter your password to change protection or edit your blocklist';
     } else if (isPro) {
       proBadge.textContent = 'PRO';
       proBadge.classList.remove('locked');
-      lockStatusDesc.textContent = 'Set a password to prevent disabling or unblocking';
+      lockStatusDesc.textContent = 'Set a password to prevent disabling protection';
     } else {
       proBadge.textContent = 'PRO';
       proBadge.classList.remove('locked');
-      lockStatusDesc.textContent = 'Prevent disabling protection or unblocking profiles';
+      lockStatusDesc.textContent = 'Prevent disabling protection or editing your blocklist';
     }
 
     updateCooldownUI();
     updateStatusText(isEnabled, locked);
     renderTags();
-    renderProfileTags();
   }
 
   // Load stored settings
@@ -217,7 +197,6 @@ document.addEventListener('DOMContentLoaded', () => {
       'enabled',
       'strictMode',
       'blockedSubreddits',
-      'whitelistedProfiles',
       'blockedCount',
       'isPro',
       'lockEnabled',
@@ -232,7 +211,6 @@ document.addEventListener('DOMContentLoaded', () => {
       isEnabled = data.enabled !== undefined ? data.enabled : true;
       savedStrictMode = data.strictMode !== undefined ? data.strictMode : false;
       blockedSubreddits = data.blockedSubreddits || [];
-      whitelistedProfiles = data.whitelistedProfiles || [];
       isPro = data.isPro !== undefined ? Boolean(data.isPro) : true;
       lockEnabled = Boolean(data.lockEnabled);
       lockPasswordHash = data.lockPasswordHash || null;
@@ -260,10 +238,6 @@ document.addEventListener('DOMContentLoaded', () => {
     if (changes.ratingDismissed) {
       ratingDismissed = Boolean(changes.ratingDismissed.newValue);
       updateRatingBar();
-    }
-    if (changes.whitelistedProfiles) {
-      whitelistedProfiles = changes.whitelistedProfiles.newValue || [];
-      renderProfileTags();
     }
     if (changes.blockedSubreddits) {
       blockedSubreddits = changes.blockedSubreddits.newValue || [];
@@ -313,11 +287,9 @@ document.addEventListener('DOMContentLoaded', () => {
     value = value.replace(/^(\/)?(r|u|user)\//, '');
     if (value && !blockedSubreddits.includes(value)) {
       blockedSubreddits.push(value);
-      whitelistedProfiles = whitelistedProfiles.filter((u) => u.toLowerCase() !== value);
-      chrome.storage.local.set({ blockedSubreddits, whitelistedProfiles }, () => {
+      chrome.storage.local.set({ blockedSubreddits }, () => {
         subredditInput.value = '';
         renderTags();
-        renderProfileTags();
       });
     }
   }
@@ -356,69 +328,6 @@ document.addEventListener('DOMContentLoaded', () => {
       tag.appendChild(removeBtn);
 
       subTagsContainer.appendChild(tag);
-    });
-  }
-
-  // Add Profile to Whitelist (False Flag Unblock)
-  addProfileBtn.addEventListener('click', addProfile);
-  profileInput.addEventListener('keypress', (e) => {
-    if (e.key === 'Enter') addProfile();
-  });
-
-  function addProfile() {
-    if (isLockActive()) {
-      showLockFeedback('Unlock with your password to allow profiles.');
-      return;
-    }
-    const clean = normalizeProfile(profileInput.value);
-    if (!clean) return;
-
-    if (!whitelistedProfiles.some((u) => u.toLowerCase() === clean)) {
-      whitelistedProfiles.push(clean);
-      blockedSubreddits = blockedSubreddits.filter((s) => s.toLowerCase() !== clean);
-      chrome.storage.local.set({ whitelistedProfiles, blockedSubreddits }, () => {
-        profileInput.value = '';
-        renderProfileTags();
-        renderTags();
-      });
-    } else {
-      profileInput.value = '';
-    }
-  }
-
-  // Render Whitelisted Profile Tags
-  function renderProfileTags() {
-    profileTagsContainer.innerHTML = '';
-    if (whitelistedProfiles.length === 0) {
-      const empty = document.createElement('span');
-      empty.style.fontSize = '11px';
-      empty.style.color = '#8b949e';
-      empty.textContent = 'No allowed profiles yet';
-      profileTagsContainer.appendChild(empty);
-      return;
-    }
-
-    const locked = isLockActive();
-    whitelistedProfiles.forEach((user, index) => {
-      const tag = document.createElement('div');
-      tag.className = 'tag whitelist-tag';
-
-      const textSpan = document.createElement('span');
-      textSpan.textContent = `u/${user}`;
-      tag.appendChild(textSpan);
-
-      const removeBtn = document.createElement('span');
-      removeBtn.className = locked ? 'remove-btn disabled' : 'remove-btn';
-      removeBtn.textContent = ' ×';
-      if (!locked) {
-        removeBtn.addEventListener('click', () => {
-          whitelistedProfiles.splice(index, 1);
-          chrome.storage.local.set({ whitelistedProfiles }, renderProfileTags);
-        });
-      }
-      tag.appendChild(removeBtn);
-
-      profileTagsContainer.appendChild(tag);
     });
   }
 

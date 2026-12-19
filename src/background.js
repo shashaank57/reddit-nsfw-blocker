@@ -8,7 +8,6 @@ chrome.runtime.onInstalled.addListener(() => {
       'enabled',
       'strictMode',
       'blockedSubreddits',
-      'whitelistedProfiles',
       'blockedCount',
       'isPro',
       'lockEnabled',
@@ -23,7 +22,6 @@ chrome.runtime.onInstalled.addListener(() => {
         enabled: res.enabled !== undefined ? res.enabled : true,
         strictMode: res.strictMode !== undefined ? res.strictMode : false, // Blur/hide individual NSFW posts in feeds
         blockedSubreddits: res.blockedSubreddits || [], // User custom blocked subreddits
-        whitelistedProfiles: res.whitelistedProfiles || [], // User-whitelisted profiles (false flags)
         blockedCount: res.blockedCount || 0,
         isPro: res.isPro !== undefined ? res.isPro : true,
         lockEnabled: res.lockEnabled !== undefined ? res.lockEnabled : false,
@@ -131,13 +129,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       headers: { 'Accept': 'application/json, text/plain, */*' }
     })
       .then(async (res) => {
-        if (res.status === 403 || res.status === 401 || res.redirected || (res.url && res.url.includes('over18'))) {
+        if (res.redirected || (res.url && res.url.includes('over18'))) {
           subCache.set(`u_${user}`, true);
           sendResponse({ isNSFW: true });
           return;
         }
 
         if (!res.ok) {
+          // Unauthenticated fetch blocked by Reddit (e.g. 403/429) -> let DOM selectors verify without caching
           sendResponse({ isNSFW: false });
           return;
         }

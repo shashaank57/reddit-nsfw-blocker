@@ -101,24 +101,6 @@
   box-shadow: 0 6px 20px rgba(255, 69, 0, 0.5) !important;
 }
 
-/* Unblock False-Flag Profile Button */
-#rnb-nsfw-block-overlay .rnb-btn-unblock {
-  background-color: rgba(210, 153, 34, 0.16) !important;
-  color: #e3b341 !important;
-  border: 1px solid rgba(210, 153, 34, 0.45) !important;
-  padding: 11px 22px !important;
-  font-size: 0.9rem !important;
-  font-weight: 600 !important;
-  margin-bottom: 16px !important;
-}
-
-#rnb-nsfw-block-overlay .rnb-btn-unblock:hover {
-  background-color: rgba(210, 153, 34, 0.28) !important;
-  color: #f2cc60 !important;
-  border-color: rgba(210, 153, 34, 0.7) !important;
-  transform: translateY(-1px) !important;
-}
-
 /* Password Lock Active Notice */
 #rnb-nsfw-block-overlay .rnb-lock-notice {
   width: 100% !important;
@@ -135,6 +117,24 @@
   font-size: 0.85rem !important;
   font-weight: 600 !important;
   box-sizing: border-box !important;
+}
+
+/* Secondary Button: Leave a Review (Muted Gold) */
+#rnb-nsfw-block-overlay .rnb-btn-review {
+  background-color: rgba(210, 153, 34, 0.16) !important;
+  color: #e3b341 !important;
+  border: 1px solid rgba(210, 153, 34, 0.42) !important;
+  padding: 11px 22px !important;
+  font-size: 0.9rem !important;
+  font-weight: 600 !important;
+  box-shadow: 0 2px 10px rgba(210, 153, 34, 0.12) !important;
+}
+
+#rnb-nsfw-block-overlay .rnb-btn-review:hover {
+  background-color: rgba(210, 153, 34, 0.28) !important;
+  color: #f2cc60 !important;
+  border-color: rgba(210, 153, 34, 0.65) !important;
+  transform: translateY(-1px) !important;
 }
 
 /* Secondary Button: Support Development (Muted Money Green) */

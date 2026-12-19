@@ -246,46 +246,15 @@ test('Preserves saved strict mode preference when master protection is toggled o
 });
 
 
-// --- 9. Profile Whitelist & Normalization Tests ---
+// --- 9. Pro Password Lock & PBKDF2 Auth Tests ---
 const {
-  normalizeProfileName,
   hashPassword,
   verifyPassword,
   formatRemainingMs,
   getUnlockCooldownState
 } = require('../src/utils/auth');
 
-console.log('\n📦 Test Suite 9: Profile Whitelist & Normalization');
-
-test('Normalizes u/, /user/, URLs, casing, and trailing slashes', () => {
-  assert.strictEqual(normalizeProfileName('u/MyProfile'), 'myprofile');
-  assert.strictEqual(normalizeProfileName('/user/My_Profile/'), 'my_profile');
-  assert.strictEqual(normalizeProfileName('https://www.reddit.com/user/TestUser/submitted/?sort=new'), 'testuser');
-  assert.strictEqual(normalizeProfileName('  SomeUser  '), 'someuser');
-  assert.strictEqual(normalizeProfileName(''), '');
-});
-
-test('Matches whitelisted profiles across /user/ and /u/ routes', () => {
-  function extractUsername(pathname) {
-    const match = pathname.match(/\/(?:user|u)\/([a-zA-Z0-9_-]+)/i);
-    return match ? match[1].toLowerCase() : null;
-  }
-
-  function isWhitelisted(pathname, whitelist) {
-    const user = extractUsername((pathname || '').toLowerCase());
-    if (!user) return false;
-    return whitelist.some((u) => u.trim().toLowerCase() === user);
-  }
-
-  const whitelist = ['myprofile', 'friend_1'];
-  assert.strictEqual(isWhitelisted('/user/MyProfile/', whitelist), true);
-  assert.strictEqual(isWhitelisted('/u/friend_1', whitelist), true);
-  assert.strictEqual(isWhitelisted('/user/otheruser', whitelist), false);
-  assert.strictEqual(isWhitelisted('/r/myprofile', whitelist), false);
-});
-
-// --- 10. Pro Password Lock & PBKDF2 Auth Tests ---
-console.log('\n📦 Test Suite 10: Pro Password Lock & PBKDF2 Auth');
+console.log('\n📦 Test Suite 9: Pro Password Lock & PBKDF2 Auth');
 
 // --- Summary ---
 (async () => {

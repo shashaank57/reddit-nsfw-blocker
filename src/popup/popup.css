@@ -494,11 +494,6 @@ input:disabled {
   font-size: 11px;
 }
 
-.tag.whitelist-tag {
-  border-color: rgba(63, 185, 80, 0.4);
-  color: #7ee787;
-}
-
 .tag .remove-btn.disabled {
   opacity: 0.3;
   cursor: not-allowed;

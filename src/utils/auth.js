@@ -50,17 +50,6 @@
     throw new Error('Secure random generator is unavailable in this environment.');
   }
 
-  function normalizeProfileName(raw) {
-    if (!raw || typeof raw !== 'string') return '';
-    return raw
-      .trim()
-      .toLowerCase()
-      .replace(/^https?:\/\/(www\.|old\.|new\.)?reddit\.com\//i, '')
-      .replace(/^\/?(user|u)\//i, '')
-      .replace(/[/?#].*$/, '')
-      .trim();
-  }
-
   async function hashPassword(password, saltHex) {
     if (!password || typeof password !== 'string') {
       throw new Error('Password must be a non-empty string.');
@@ -121,7 +110,6 @@
 
   const RNBAuth = {
     PBKDF2_ITERATIONS,
-    normalizeProfileName,
     hashPassword,
     verifyPassword,
     formatRemainingMs,

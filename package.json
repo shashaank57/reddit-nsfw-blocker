@@ -1,6 +1,6 @@
 {
   "name": "reddit-nsfw-blocker",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Block NSFW subreddits, posts, and adult content on Reddit for Chrome and Firefox.",
   "main": "src/background.js",
   "scripts": {
