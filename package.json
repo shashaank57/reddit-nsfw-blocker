@@ -6,6 +6,8 @@
   "scripts": {
     "test": "node tests/test-runner.js",
     "test:browser": "node tests/e2e-browser.test.js",
+    "test:browser:firefox": "node tests/e2e-browser.test.js --browser=firefox",
+    "test:browser:all": "node tests/e2e-browser.test.js && node tests/e2e-browser.test.js --browser=firefox",
     "test:visual": "node scripts/capture-visuals.js",
     "build": "node scripts/build.js",
     "generate-icons": "node scripts/render-pro-icon.js",

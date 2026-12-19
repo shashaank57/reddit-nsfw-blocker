@@ -1,26 +1,79 @@
 const puppeteer = require('puppeteer');
 const path = require('path');
+const fs = require('fs');
 const assert = require('assert');
 
-console.log('🚀 Starting Real Browser E2E Extension Test Suite...\n');
+const browserArg = process.argv.find((a) => a.startsWith('--browser='));
+const TARGET_BROWSER = (browserArg ? browserArg.split('=')[1] : (process.env.BROWSER || 'chrome')).toLowerCase();
+const IS_FIREFOX = TARGET_BROWSER === 'firefox';
+const FIREFOX_EXTENSION_ID = 'reddit-nsfw-blocker@extension.local';
+const FIREFOX_TEST_UUID = '11111111-2222-3333-4444-555555555555';
+
+console.log(`🚀 Starting Real Browser E2E Extension Test Suite (${IS_FIREFOX ? 'Firefox' : 'Chrome'})...\n`);
 
 const EXTENSION_PATH = path.resolve(__dirname, '../src');
+
+function findFirefoxExecutable() {
+  if (process.env.FIREFOX_PATH && fs.existsSync(process.env.FIREFOX_PATH)) {
+    return process.env.FIREFOX_PATH;
+  }
+  const candidates = [
+    path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Mozilla Firefox', 'firefox.exe'),
+    path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Mozilla Firefox', 'firefox.exe'),
+    path.join(process.env.LOCALAPPDATA || '', 'Mozilla Firefox', 'firefox.exe'),
+    '/Applications/Firefox.app/Contents/MacOS/firefox',
+    '/usr/bin/firefox'
+  ];
+  return candidates.find((p) => p && fs.existsSync(p));
+}
 
 async function runBrowserTests() {
   let passed = 0;
   let failed = 0;
+  let skipped = 0;
 
   console.log(`📦 Loading Extension from: ${EXTENSION_PATH}`);
 
-  const browser = await puppeteer.launch({
-    headless: false, // Chrome extensions are only fully supported when headless is false
-    args: [
-      `--disable-extensions-except=${EXTENSION_PATH}`,
-      `--load-extension=${EXTENSION_PATH}`,
-      '--no-sandbox',
-      '--disable-setuid-sandbox'
-    ]
-  });
+  let browser;
+  let popupUrl;
+
+  if (IS_FIREFOX) {
+    const executablePath = findFirefoxExecutable();
+    if (!executablePath) {
+      throw new Error('Firefox executable not found. Install Firefox or set FIREFOX_PATH.');
+    }
+    browser = await puppeteer.launch({
+      browser: 'firefox',
+      headless: false,
+      executablePath,
+      enableExtensions: true,
+      extraPrefsFirefox: {
+        'extensions.webextensions.uuids': JSON.stringify({
+          [FIREFOX_EXTENSION_ID]: FIREFOX_TEST_UUID
+        })
+      }
+    });
+    await browser.installExtension(EXTENSION_PATH);
+    popupUrl = `moz-extension://${FIREFOX_TEST_UUID}/popup/popup.html`;
+  } else {
+    browser = await puppeteer.launch({
+      headless: false, // Chrome extensions are only fully supported when headless is false
+      args: [
+        `--disable-extensions-except=${EXTENSION_PATH}`,
+        `--load-extension=${EXTENSION_PATH}`,
+        '--no-sandbox',
+        '--disable-setuid-sandbox'
+      ]
+    });
+    const swTarget = await browser.waitForTarget((t) => t.type() === 'service_worker', { timeout: 10000 });
+    const extensionId = new URL(swTarget.url()).hostname;
+    popupUrl = `chrome-extension://${extensionId}/popup/popup.html`;
+  }
+
+  function skipTestCase(name, reason) {
+    console.log(`  ⏭️  SKIPPED: ${name} (${reason})`);
+    skipped++;
+  }
 
   async function runTestCase(name, testFn) {
     const page = await browser.newPage();
@@ -106,156 +159,176 @@ async function runBrowserTests() {
     // ==========================================
     console.log('\n🧪 Suite 4: Search & Feed Filtering (Strict Mode)');
 
-    await runTestCase('POSITIVE: Hides NSFW cards in search results when Strict Mode is enabled', async (p) => {
-      await p.goto('https://www.reddit.com/search/?q=nsfw', { waitUntil: 'networkidle2', timeout: 20000 });
-      
-      // Enable Strict Mode
-      await p.evaluate(() => {
-        if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-          chrome.storage.local.set({ strictMode: true });
+    if (IS_FIREFOX) {
+      skipTestCase(
+        'POSITIVE: Hides NSFW cards in search results when Strict Mode is enabled',
+        'Firefox WebDriver BiDi disallows navigating to moz-extension:// URLs'
+      );
+    } else {
+      await runTestCase('POSITIVE: Hides NSFW cards in search results when Strict Mode is enabled', async (p) => {
+        // Enable Strict Mode from extension popup context
+        const popupPage = await browser.newPage();
+        try {
+          await popupPage.goto(popupUrl, { waitUntil: 'networkidle2', timeout: 10000 });
+          await popupPage.evaluate(() => chrome.storage.local.set({ strictMode: true }));
+        } finally {
+          await popupPage.close().catch(() => {});
         }
-      });
-      await new Promise((r) => setTimeout(r, 2000));
 
-      const visibleNsfwTags = await p.$$eval('shreddit-content-tags[nsfw]', (els) => {
-        return els.filter(el => {
-          const card = el.closest('shreddit-post, article, div[data-testid="post-container"], [data-testid="search-post-unit"]');
-          return card && !card.classList.contains('rnb-hidden-post') && getComputedStyle(card).display !== 'none';
-        }).length;
-      });
+        await p.goto('https://www.reddit.com/search/?q=nsfw', { waitUntil: 'networkidle2', timeout: 20000 });
+        await new Promise((r) => setTimeout(r, 2000));
 
-      assert.strictEqual(visibleNsfwTags, 0, 'No unhidden NSFW cards should remain visible in Strict Mode');
-    });
+        const visibleNsfwTags = await p.$$eval('shreddit-content-tags[nsfw]', (els) => {
+          return els.filter(el => {
+            const card = el.closest('shreddit-post, article, div[data-testid="post-container"], [data-testid="search-post-unit"]');
+            return card && !card.classList.contains('rnb-hidden-post') && getComputedStyle(card).display !== 'none';
+          }).length;
+        });
+
+        assert.strictEqual(visibleNsfwTags, 0, 'No unhidden NSFW cards should remain visible in Strict Mode');
+      });
+    }
 
     // ==========================================
     // 5. PASSWORD LOCK & UNLOCK COOLDOWN (Popup)
     // ==========================================
     console.log('\n🧪 Suite 5: Password Lock & Unlock Cooldown (Popup)');
 
-    const swTarget = await browser.waitForTarget((t) => t.type() === 'service_worker', { timeout: 10000 });
-    const extensionId = new URL(swTarget.url()).hostname;
-    const popupUrl = `chrome-extension://${extensionId}/popup/popup.html`;
-
-    await runTestCase('POSITIVE: Locks settings, rejects wrong password, persists 5-min cooldown, cancels, and unlocks when ready', async (p) => {
-      await p.goto(popupUrl, { waitUntil: 'networkidle2', timeout: 10000 });
-
-      // Ensure clean unlocked Pro state
-      await p.evaluate(() => chrome.storage.local.set({
-        isPro: true,
-        lockEnabled: false,
-        lockPasswordHash: null,
-        lockPasswordSalt: null,
-        lockCooldownMinutes: 5,
-        lockUnlockRequestedAt: null,
-        lockUnlockReadyAt: null
-      }));
-      await p.reload({ waitUntil: 'networkidle2', timeout: 10000 });
-
-      // 1. Set password and lock blocker (default 5 min cooldown)
-      await p.waitForSelector('#lock-setup:not(.hidden)', { timeout: 5000 });
-      await p.type('#lock-password-input', 'secret123');
-      await p.type('#lock-password-confirm', 'secret123');
-      await p.select('#lock-cooldown-select', '5');
-      await p.click('#enable-lock-btn');
-
-      await p.waitForSelector('#lock-active:not(.hidden)', { timeout: 5000 });
-
-      // Verify controls are disabled while locked
-      const disabledState = await p.evaluate(() => ({
-        toggleEnabled: document.getElementById('toggle-enabled').disabled,
-        toggleStrict: document.getElementById('toggle-strict').disabled,
-        subredditInput: document.getElementById('subreddit-input').disabled,
-        resetStats: document.getElementById('reset-stats-btn').disabled
-      }));
-      assert.strictEqual(disabledState.toggleEnabled, true, 'Master toggle must be disabled when locked');
-      assert.strictEqual(disabledState.toggleStrict, true, 'Strict mode toggle must be disabled when locked');
-      assert.strictEqual(disabledState.subredditInput, true, 'Subreddit input must be disabled when locked');
-      assert.strictEqual(disabledState.resetStats, true, 'Reset stats button must be disabled when locked');
-
-      // 2. Reject wrong password
-      await p.type('#unlock-password-input', 'wrongpass');
-      await p.click('#unlock-lock-btn');
-      await p.waitForFunction(
-        () => {
-          const fb = document.getElementById('lock-feedback');
-          return fb && !fb.classList.contains('hidden') && fb.textContent.trim().length > 0;
-        },
-        { timeout: 5000 }
+    if (IS_FIREFOX) {
+      skipTestCase(
+        'POSITIVE: Locks settings, rejects wrong password, persists 5-min cooldown, cancels, and unlocks when ready',
+        'Firefox WebDriver BiDi disallows navigating to moz-extension:// URLs'
       );
-      const stillLockedAfterWrong = await p.$eval('#lock-active', (el) => !el.classList.contains('hidden'));
-      assert.strictEqual(stillLockedAfterWrong, true, 'Wrong password must keep blocker locked');
+    } else {
+      await runTestCase('POSITIVE: Locks settings, rejects wrong password, persists 5-min cooldown, cancels, and unlocks when ready', async (p) => {
+        await p.goto(popupUrl, { waitUntil: 'networkidle2', timeout: 10000 });
 
-      // 3. Correct password starts 5-minute cooldown timer
-      await p.$eval('#unlock-password-input', (el) => { el.value = ''; });
-      await p.type('#unlock-password-input', 'secret123');
-      await p.click('#unlock-lock-btn');
-      await p.waitForSelector('#unlock-pending-panel:not(.hidden)', { timeout: 5000 });
+        // Ensure clean unlocked Pro state
+        await p.evaluate(() => chrome.storage.local.set({
+          isPro: true,
+          lockEnabled: false,
+          lockPasswordHash: null,
+          lockPasswordSalt: null,
+          lockCooldownMinutes: 5,
+          lockUnlockRequestedAt: null,
+          lockUnlockReadyAt: null
+        }));
+        await p.reload({ waitUntil: 'networkidle2', timeout: 10000 });
 
-      const countdownText = await p.$eval('#cooldown-countdown', (el) => el.textContent.trim());
-      assert.match(countdownText, /^0[45]:\d{2}$/, `Expected ~05:00 countdown, got "${countdownText}"`);
+        // 1. Set password and lock blocker (default 5 min cooldown)
+        await p.waitForSelector('#lock-setup:not(.hidden)', { timeout: 5000 });
+        await p.type('#lock-password-input', 'secret123');
+        await p.type('#lock-password-confirm', 'secret123');
+        await p.select('#lock-cooldown-select', '5');
+        await p.click('#enable-lock-btn');
 
-      // 4. Cooldown persists across popup reload
-      await p.reload({ waitUntil: 'networkidle2', timeout: 10000 });
-      await p.waitForSelector('#unlock-pending-panel:not(.hidden)', { timeout: 5000 });
+        await p.waitForSelector('#lock-active:not(.hidden)', { timeout: 5000 });
 
-      // 5. Cancel unlock request returns to password prompt
-      await p.click('#cancel-unlock-btn');
-      await p.waitForSelector('#unlock-request-panel:not(.hidden)', { timeout: 5000 });
+        // Verify controls are disabled while locked
+        const disabledState = await p.evaluate(() => ({
+          toggleEnabled: document.getElementById('toggle-enabled').disabled,
+          toggleStrict: document.getElementById('toggle-strict').disabled,
+          subredditInput: document.getElementById('subreddit-input').disabled,
+          resetStats: document.getElementById('reset-stats-btn').disabled
+        }));
+        assert.strictEqual(disabledState.toggleEnabled, true, 'Master toggle must be disabled when locked');
+        assert.strictEqual(disabledState.toggleStrict, true, 'Strict mode toggle must be disabled when locked');
+        assert.strictEqual(disabledState.subredditInput, true, 'Subreddit input must be disabled when locked');
+        assert.strictEqual(disabledState.resetStats, true, 'Reset stats button must be disabled when locked');
 
-      // 6. Elapsed cooldown shows Confirm Unlock and actually unlocks
-      await p.evaluate(() => chrome.storage.local.set({
-        lockUnlockRequestedAt: Date.now() - 310000,
-        lockUnlockReadyAt: Date.now() - 1000
-      }));
-      await p.reload({ waitUntil: 'networkidle2', timeout: 10000 });
-      await p.waitForSelector('#unlock-ready-panel:not(.hidden)', { timeout: 5000 });
-      await p.click('#confirm-unlock-btn');
-      await p.waitForSelector('#lock-setup:not(.hidden)', { timeout: 5000 });
+        // 2. Reject wrong password
+        await p.type('#unlock-password-input', 'wrongpass');
+        await p.click('#unlock-lock-btn');
+        await p.waitForFunction(
+          () => {
+            const fb = document.getElementById('lock-feedback');
+            return fb && !fb.classList.contains('hidden') && fb.textContent.trim().length > 0;
+          },
+          { timeout: 5000 }
+        );
+        const stillLockedAfterWrong = await p.$eval('#lock-active', (el) => !el.classList.contains('hidden'));
+        assert.strictEqual(stillLockedAfterWrong, true, 'Wrong password must keep blocker locked');
 
-      const masterEnabledAfterUnlock = await p.evaluate(() => !document.getElementById('toggle-enabled').disabled);
-      assert.strictEqual(masterEnabledAfterUnlock, true, 'Master toggle must be re-enabled after unlock');
-    });
+        // 3. Correct password starts 5-minute cooldown timer
+        await p.$eval('#unlock-password-input', (el) => { el.value = ''; });
+        await p.type('#unlock-password-input', 'secret123');
+        await p.click('#unlock-lock-btn');
+        await p.waitForSelector('#unlock-pending-panel:not(.hidden)', { timeout: 5000 });
+
+        const countdownText = await p.$eval('#cooldown-countdown', (el) => el.textContent.trim());
+        assert.match(countdownText, /^0[45]:\d{2}$/, `Expected ~05:00 countdown, got "${countdownText}"`);
+
+        // 4. Cooldown persists across popup reload
+        await p.reload({ waitUntil: 'networkidle2', timeout: 10000 });
+        await p.waitForSelector('#unlock-pending-panel:not(.hidden)', { timeout: 5000 });
+
+        // 5. Cancel unlock request returns to password prompt
+        await p.click('#cancel-unlock-btn');
+        await p.waitForSelector('#unlock-request-panel:not(.hidden)', { timeout: 5000 });
+
+        // 6. Elapsed cooldown shows Confirm Unlock and actually unlocks
+        await p.evaluate(() => chrome.storage.local.set({
+          lockUnlockRequestedAt: Date.now() - 310000,
+          lockUnlockReadyAt: Date.now() - 1000
+        }));
+        await p.reload({ waitUntil: 'networkidle2', timeout: 10000 });
+        await p.waitForSelector('#unlock-ready-panel:not(.hidden)', { timeout: 5000 });
+        await p.click('#confirm-unlock-btn');
+        await p.waitForSelector('#lock-setup:not(.hidden)', { timeout: 5000 });
+
+        const masterEnabledAfterUnlock = await p.evaluate(() => !document.getElementById('toggle-enabled').disabled);
+        assert.strictEqual(masterEnabledAfterUnlock, true, 'Master toggle must be re-enabled after unlock');
+      });
+    }
 
     // ==========================================
     // 6. REVIEW / RATING PROMPT (Popup)
     // ==========================================
     console.log('\n🧪 Suite 6: Review / Rating Prompt (Popup)');
 
-    await runTestCase('POSITIVE: Shows thumbs up/down prompt at 5 blocks, hides on dismiss, and stays dismissed', async (p) => {
-      await p.goto(popupUrl, { waitUntil: 'networkidle2', timeout: 10000 });
+    if (IS_FIREFOX) {
+      skipTestCase(
+        'POSITIVE: Shows thumbs up/down prompt at 5 blocks, hides on dismiss, and stays dismissed',
+        'Firefox WebDriver BiDi disallows navigating to moz-extension:// URLs'
+      );
+    } else {
+      await runTestCase('POSITIVE: Shows thumbs up/down prompt at 5 blocks, hides on dismiss, and stays dismissed', async (p) => {
+        await p.goto(popupUrl, { waitUntil: 'networkidle2', timeout: 10000 });
 
-      // Hidden below threshold (4 blocks)
-      await p.evaluate(() => chrome.storage.local.set({ blockedCount: 4, ratingDismissed: false }));
-      await p.reload({ waitUntil: 'networkidle2', timeout: 10000 });
-      const hiddenAtFour = await p.$eval('#rating-bar', (el) => el.classList.contains('hidden'));
-      assert.strictEqual(hiddenAtFour, true, 'Rating bar must be hidden when blockedCount < 5');
+        // Hidden below threshold (4 blocks)
+        await p.evaluate(() => chrome.storage.local.set({ blockedCount: 4, ratingDismissed: false }));
+        await p.reload({ waitUntil: 'networkidle2', timeout: 10000 });
+        const hiddenAtFour = await p.$eval('#rating-bar', (el) => el.classList.contains('hidden'));
+        assert.strictEqual(hiddenAtFour, true, 'Rating bar must be hidden when blockedCount < 5');
 
-      // Visible at threshold (5 blocks)
-      await p.evaluate(() => chrome.storage.local.set({ blockedCount: 5, ratingDismissed: false }));
-      await p.waitForSelector('#rating-bar:not(.hidden)', { timeout: 5000 });
-      const hasButtons = await p.evaluate(() => Boolean(
-        document.getElementById('rate-up-btn') &&
-        document.getElementById('rate-down-btn') &&
-        document.getElementById('rate-dismiss-btn')
-      ));
-      assert.strictEqual(hasButtons, true, 'Thumbs up, thumbs down, and dismiss buttons must be present');
+        // Visible at threshold (5 blocks)
+        await p.evaluate(() => chrome.storage.local.set({ blockedCount: 5, ratingDismissed: false }));
+        await p.waitForSelector('#rating-bar:not(.hidden)', { timeout: 5000 });
+        const hasButtons = await p.evaluate(() => Boolean(
+          document.getElementById('rate-up-btn') &&
+          document.getElementById('rate-down-btn') &&
+          document.getElementById('rate-dismiss-btn')
+        ));
+        assert.strictEqual(hasButtons, true, 'Thumbs up, thumbs down, and dismiss buttons must be present');
 
-      // Dismiss persists even when blockedCount increases
-      await p.click('#rate-dismiss-btn');
-      await p.waitForSelector('#rating-bar.hidden', { timeout: 5000 });
+        // Dismiss persists even when blockedCount increases
+        await p.click('#rate-dismiss-btn');
+        await p.waitForSelector('#rating-bar.hidden', { timeout: 5000 });
 
-      await p.evaluate(() => chrome.storage.local.set({ blockedCount: 10 }));
-      await p.reload({ waitUntil: 'networkidle2', timeout: 10000 });
-      const staysHiddenAfterDismiss = await p.$eval('#rating-bar', (el) => el.classList.contains('hidden'));
-      assert.strictEqual(staysHiddenAfterDismiss, true, 'Rating bar must stay hidden after dismissal');
-    });
+        await p.evaluate(() => chrome.storage.local.set({ blockedCount: 10 }));
+        await p.reload({ waitUntil: 'networkidle2', timeout: 10000 });
+        const staysHiddenAfterDismiss = await p.$eval('#rating-bar', (el) => el.classList.contains('hidden'));
+        assert.strictEqual(staysHiddenAfterDismiss, true, 'Rating bar must stay hidden after dismissal');
+      });
+    }
 
   } finally {
     await browser.close();
   }
 
   console.log('\n========================================');
-  console.log(`📊 Browser E2E Results: ${passed} Passed, ${failed} Failed`);
+  const skippedSuffix = skipped > 0 ? `, ${skipped} Skipped` : '';
+  console.log(`📊 Browser E2E Results (${IS_FIREFOX ? 'Firefox' : 'Chrome'}): ${passed} Passed, ${failed} Failed${skippedSuffix}`);
   console.log('========================================\n');
 
   if (failed > 0) {
