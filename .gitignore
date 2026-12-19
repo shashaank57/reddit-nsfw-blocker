@@ -1,10 +1,13 @@
 node_modules/
+.idea/
 .DS_Store
 Thumbs.db
 *.log
 icons-backup/
 dist/
+artifacts/
 *.zip
+Screenshots/
 screenshots/
 screenshot*.png
 screenshot*.jpg

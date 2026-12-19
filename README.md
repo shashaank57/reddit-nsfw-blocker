@@ -22,7 +22,7 @@ A powerful, fast, and privacy-focused browser extension designed to block NSFW s
 1. Open your browser and navigate to: `chrome://extensions/`
 2. Enable **Developer mode** (toggle switch in the top right corner).
 3. Click **Load unpacked**.
-4. Select the directory: `C:\Users\Shashaank\Documents\reddit-nsfw-blocker`
+4. Select the directory: `C:\Users\Shashaank\Documents\reddit-nsfw-blocker\src`
 5. The extension is now installed and active! Pin it to your toolbar for easy access.
 
 ---
@@ -31,7 +31,7 @@ A powerful, fast, and privacy-focused browser extension designed to block NSFW s
 
 1. Open Firefox and navigate to: `about:debugging#/runtime/this-firefox`
 2. Click **Load Temporary Add-on...**
-3. Select the `manifest.json` file inside `C:\Users\Shashaank\Documents\reddit-nsfw-blocker`.
+3. Select the `manifest.json` file inside `C:\Users\Shashaank\Documents\reddit-nsfw-blocker\src`.
 4. The extension is now active on Firefox!
 
 ---
@@ -40,17 +40,18 @@ A powerful, fast, and privacy-focused browser extension designed to block NSFW s
 
 ```
 reddit-nsfw-blocker/
-├── manifest.json         # Manifest V3 configuration (Chrome & Firefox compatible)
-├── background.js        # Background service worker & badge count manager
-├── content.js           # Multi-layered detection engine (URL, Meta, DOM observer)
-├── content.css          # Instant zero-flash CSS overlay & post blurring
-├── blocked.html         # Custom blocked page screen
-├── popup/
-│   ├── popup.html       # Popup UI markup
-│   ├── popup.css        # Dark mode popup styles
-│   └── popup.js         # Settings & blocklist controller
-├── icons/               # Extension icons
-└── README.md            # Setup and usage guide
+├── src/
+│   ├── manifest.json         # Manifest V3 configuration (Chrome & Firefox compatible)
+│   ├── background.js         # Background service worker & badge count manager
+│   ├── content.js            # Multi-layered detection engine (URL, Meta, DOM observer)
+│   ├── content.css           # Instant zero-flash CSS overlay & post blurring
+│   ├── blocked.html          # Custom blocked page screen
+│   ├── popup/                # Popup UI markup, styles, and controller
+│   ├── utils/auth.js         # PBKDF2 password hashing & cooldown helpers
+│   └── icons-experimental/   # Extension icons
+├── scripts/                  # Build and icon generation scripts
+├── tests/                    # Unit regression and Puppeteer E2E tests
+└── README.md                 # Setup and usage guide
 ```
 
 ---

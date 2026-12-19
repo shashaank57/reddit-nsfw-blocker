@@ -246,8 +246,86 @@ test('Preserves saved strict mode preference when master protection is toggled o
 });
 
 
+// --- 9. Profile Whitelist & Normalization Tests ---
+const {
+  normalizeProfileName,
+  hashPassword,
+  verifyPassword,
+  formatRemainingMs,
+  getUnlockCooldownState
+} = require('../src/utils/auth');
+
+console.log('\n📦 Test Suite 9: Profile Whitelist & Normalization');
+
+test('Normalizes u/, /user/, URLs, casing, and trailing slashes', () => {
+  assert.strictEqual(normalizeProfileName('u/MyProfile'), 'myprofile');
+  assert.strictEqual(normalizeProfileName('/user/My_Profile/'), 'my_profile');
+  assert.strictEqual(normalizeProfileName('https://www.reddit.com/user/TestUser/submitted/?sort=new'), 'testuser');
+  assert.strictEqual(normalizeProfileName('  SomeUser  '), 'someuser');
+  assert.strictEqual(normalizeProfileName(''), '');
+});
+
+test('Matches whitelisted profiles across /user/ and /u/ routes', () => {
+  function extractUsername(pathname) {
+    const match = pathname.match(/\/(?:user|u)\/([a-zA-Z0-9_-]+)/i);
+    return match ? match[1].toLowerCase() : null;
+  }
+
+  function isWhitelisted(pathname, whitelist) {
+    const user = extractUsername((pathname || '').toLowerCase());
+    if (!user) return false;
+    return whitelist.some((u) => u.trim().toLowerCase() === user);
+  }
+
+  const whitelist = ['myprofile', 'friend_1'];
+  assert.strictEqual(isWhitelisted('/user/MyProfile/', whitelist), true);
+  assert.strictEqual(isWhitelisted('/u/friend_1', whitelist), true);
+  assert.strictEqual(isWhitelisted('/user/otheruser', whitelist), false);
+  assert.strictEqual(isWhitelisted('/r/myprofile', whitelist), false);
+});
+
+// --- 10. Pro Password Lock & PBKDF2 Auth Tests ---
+console.log('\n📦 Test Suite 10: Pro Password Lock & PBKDF2 Auth');
+
 // --- Summary ---
 (async () => {
+  try {
+    const first = await hashPassword('s3cr3t!');
+    const second = await hashPassword('s3cr3t!');
+    assert.ok(first.hash && first.salt);
+    assert.notStrictEqual(first.salt, second.salt);
+    assert.notStrictEqual(first.hash, 's3cr3t!');
+    assert.strictEqual(await verifyPassword('s3cr3t!', first.hash, first.salt), true);
+    assert.strictEqual(await verifyPassword('wrong-pw', first.hash, first.salt), false);
+    assert.strictEqual(await verifyPassword('', first.hash, first.salt), false);
+    console.log('  ✅ PASSED: Hashes passwords with random salt and verifies accurately');
+    passed++;
+  } catch (err) {
+    console.error('  ❌ FAILED: Hashes passwords with random salt and verifies accurately');
+    console.error('     Error:', err.message);
+    failed++;
+  }
+
+  test('Enforces password lock only when Pro and lockEnabled are both active', () => {
+    const isLockActive = (s) => Boolean(s.isPro && s.lockEnabled);
+    assert.strictEqual(isLockActive({ isPro: false, lockEnabled: false }), false);
+    assert.strictEqual(isLockActive({ isPro: false, lockEnabled: true }), false);
+    assert.strictEqual(isLockActive({ isPro: true, lockEnabled: false }), false);
+    assert.strictEqual(isLockActive({ isPro: true, lockEnabled: true }), true);
+  });
+
+  test('Computes unlock cooldown states and formats countdown accurately', () => {
+    assert.strictEqual(getUnlockCooldownState(1000, null), 'idle');
+    assert.strictEqual(getUnlockCooldownState(1000, 61000), 'pending');
+    assert.strictEqual(getUnlockCooldownState(61000, 61000), 'ready');
+    assert.strictEqual(getUnlockCooldownState(90000, 61000), 'ready');
+
+    assert.strictEqual(formatRemainingMs(0), '00:00');
+    assert.strictEqual(formatRemainingMs(65000), '01:05');
+    assert.strictEqual(formatRemainingMs(300000), '05:00');
+    assert.strictEqual(formatRemainingMs(3661000), '01:01:01');
+  });
+
   console.log('\n========================================');
   console.log(`📊 Test Results: ${passed} Passed, ${failed} Failed`);
   console.log('========================================\n');

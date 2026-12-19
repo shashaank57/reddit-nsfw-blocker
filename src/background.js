@@ -3,19 +3,46 @@ const subCache = new Map();
 
 // Initialize default settings on installation
 chrome.runtime.onInstalled.addListener(() => {
-  chrome.storage.local.get(['enabled', 'strictMode', 'blockedSubreddits', 'blockedCount'], (res) => {
-    const defaults = {
-      enabled: res.enabled !== undefined ? res.enabled : true,
-      strictMode: res.strictMode !== undefined ? res.strictMode : false, // Blur/hide individual NSFW posts in feeds
-      blockedSubreddits: res.blockedSubreddits || [], // User custom blocked subreddits
-      blockedCount: res.blockedCount || 0
-    };
-    chrome.storage.local.set(defaults);
-  });
+  chrome.storage.local.get(
+    [
+      'enabled',
+      'strictMode',
+      'blockedSubreddits',
+      'whitelistedProfiles',
+      'blockedCount',
+      'isPro',
+      'lockEnabled',
+      'lockPasswordHash',
+      'lockPasswordSalt',
+      'lockCooldownMinutes',
+      'lockUnlockRequestedAt',
+      'lockUnlockReadyAt'
+    ],
+    (res) => {
+      const defaults = {
+        enabled: res.enabled !== undefined ? res.enabled : true,
+        strictMode: res.strictMode !== undefined ? res.strictMode : false, // Blur/hide individual NSFW posts in feeds
+        blockedSubreddits: res.blockedSubreddits || [], // User custom blocked subreddits
+        whitelistedProfiles: res.whitelistedProfiles || [], // User-whitelisted profiles (false flags)
+        blockedCount: res.blockedCount || 0,
+        isPro: res.isPro !== undefined ? res.isPro : true,
+        lockEnabled: res.lockEnabled !== undefined ? res.lockEnabled : false,
+        lockPasswordHash: res.lockPasswordHash || null,
+        lockPasswordSalt: res.lockPasswordSalt || null,
+        lockCooldownMinutes: res.lockCooldownMinutes !== undefined ? res.lockCooldownMinutes : 5,
+        lockUnlockRequestedAt: res.lockUnlockRequestedAt || null,
+        lockUnlockReadyAt: res.lockUnlockReadyAt || null
+      };
+      chrome.storage.local.set(defaults);
+    }
+  );
 });
 
 // Listen for tab updates (SPA navigation / tab state change)
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (changeInfo.url) {
+    chrome.action.setBadgeText({ tabId, text: '' }).catch(() => {});
+  }
   if (changeInfo.status === 'complete' || changeInfo.url) {
     if (tab.url && tab.url.includes('reddit.com')) {
       chrome.tabs.sendMessage(tabId, { action: 'urlChanged', url: tab.url }).catch(() => {
@@ -38,7 +65,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         chrome.action.setBadgeBackgroundColor({ tabId: sender.tab.id, color: '#E53E3E' });
       }
     });
-    return true;
+    return false;
   }
 
   if (message.action === 'checkSubredditNSFW') {
@@ -54,7 +81,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
 
     // Query Reddit API endpoint for absolute source of truth
-    fetch(`https://www.reddit.com/r/${sub}/about.json`, {
+    fetch(`https://www.reddit.com/r/${encodeURIComponent(sub)}/about.json`, {
       headers: { 'Accept': 'application/json, text/plain, */*' }
     })
       .then(async (res) => {
@@ -66,8 +93,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
 
         if (!res.ok) {
-          // Unauthenticated fetch blocked by Reddit (e.g. 403/429) -> let DOM selectors verify
-          subCache.set(sub, false);
+          // Unauthenticated fetch blocked by Reddit (e.g. 403/429) -> let DOM selectors verify without caching
           sendResponse({ isNSFW: false });
           return;
         }
@@ -101,7 +127,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return true;
     }
 
-    fetch(`https://www.reddit.com/user/${user}/about.json`, {
+    fetch(`https://www.reddit.com/user/${encodeURIComponent(user)}/about.json`, {
       headers: { 'Accept': 'application/json, text/plain, */*' }
     })
       .then(async (res) => {
@@ -112,7 +138,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
 
         if (!res.ok) {
-          subCache.set(`u_${user}`, false);
           sendResponse({ isNSFW: false });
           return;
         }
