@@ -10,6 +10,10 @@ document.addEventListener('DOMContentLoaded', () => {
   const profileTagsContainer = document.getElementById('profile-tags');
   const blockCountEl = document.getElementById('block-count');
   const resetStatsBtn = document.getElementById('reset-stats-btn');
+  const ratingBar = document.getElementById('rating-bar');
+  const rateUpBtn = document.getElementById('rate-up-btn');
+  const rateDownBtn = document.getElementById('rate-down-btn');
+  const rateDismissBtn = document.getElementById('rate-dismiss-btn');
 
   const versionBadge = document.querySelector('.version-badge');
   if (versionBadge && chrome.runtime && typeof chrome.runtime.getManifest === 'function') {
@@ -52,6 +56,25 @@ document.addEventListener('DOMContentLoaded', () => {
   let lockUnlockRequestedAt = null;
   let lockUnlockReadyAt = null;
   let cooldownInterval = null;
+  let blockedCount = 0;
+  let ratingDismissed = false;
+
+  const RATING_THRESHOLD = 5;
+  const FIREFOX_REVIEW_URL = 'https://addons.mozilla.org/firefox/addon/reddit-nsfw-adult-blocker/reviews/';
+  const FALLBACK_REVIEW_URL = 'https://github.com/shashaank57/reddit-nsfw-blocker';
+  const FEEDBACK_FORM_URL = 'https://forms.gle/i22AGCbZydYm2rZB7';
+
+  function updateRatingBar() {
+    if (!ratingBar) return;
+    const shouldShow = blockedCount >= RATING_THRESHOLD && !ratingDismissed;
+    ratingBar.classList.toggle('hidden', !shouldShow);
+  }
+
+  function dismissRatingBar() {
+    ratingDismissed = true;
+    updateRatingBar();
+    chrome.storage.local.set({ ratingDismissed: true });
+  }
 
   function isLockActive() {
     return Boolean(isPro && lockEnabled);
@@ -202,7 +225,8 @@ document.addEventListener('DOMContentLoaded', () => {
       'lockPasswordSalt',
       'lockCooldownMinutes',
       'lockUnlockRequestedAt',
-      'lockUnlockReadyAt'
+      'lockUnlockReadyAt',
+      'ratingDismissed'
     ],
     (data) => {
       isEnabled = data.enabled !== undefined ? data.enabled : true;
@@ -216,8 +240,11 @@ document.addEventListener('DOMContentLoaded', () => {
       lockCooldownMinutes = data.lockCooldownMinutes !== undefined ? Number(data.lockCooldownMinutes) : 5;
       lockUnlockRequestedAt = data.lockUnlockRequestedAt || null;
       lockUnlockReadyAt = data.lockUnlockReadyAt || null;
+      blockedCount = data.blockedCount || 0;
+      ratingDismissed = Boolean(data.ratingDismissed);
 
-      blockCountEl.textContent = data.blockedCount || 0;
+      blockCountEl.textContent = blockedCount;
+      updateRatingBar();
       applyLockUI();
     }
   );
@@ -226,7 +253,13 @@ document.addEventListener('DOMContentLoaded', () => {
   chrome.storage.onChanged.addListener((changes, areaName) => {
     if (areaName !== 'local') return;
     if (changes.blockedCount) {
-      blockCountEl.textContent = changes.blockedCount.newValue || 0;
+      blockedCount = changes.blockedCount.newValue || 0;
+      blockCountEl.textContent = blockedCount;
+      updateRatingBar();
+    }
+    if (changes.ratingDismissed) {
+      ratingDismissed = Boolean(changes.ratingDismissed.newValue);
+      updateRatingBar();
     }
     if (changes.whitelistedProfiles) {
       whitelistedProfiles = changes.whitelistedProfiles.newValue || [];
@@ -577,6 +610,25 @@ document.addEventListener('DOMContentLoaded', () => {
       blockCountEl.textContent = '0';
     });
   });
+
+  // Quick thumbs up / down smart routing (zero telemetry)
+  if (rateUpBtn) {
+    rateUpBtn.addEventListener('click', () => {
+      dismissRatingBar();
+      const isFirefox = navigator.userAgent.toLowerCase().includes('firefox');
+      const url = isFirefox ? FIREFOX_REVIEW_URL : FALLBACK_REVIEW_URL;
+      chrome.tabs.create({ url });
+    });
+  }
+  if (rateDownBtn) {
+    rateDownBtn.addEventListener('click', () => {
+      dismissRatingBar();
+      chrome.tabs.create({ url: FEEDBACK_FORM_URL });
+    });
+  }
+  if (rateDismissBtn) {
+    rateDismissBtn.addEventListener('click', dismissRatingBar);
+  }
 
   // Intercept all external link clicks to reliably open in new browser tabs
   document.body.addEventListener('click', (e) => {

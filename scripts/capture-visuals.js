@@ -126,7 +126,20 @@ async function main() {
       lockUnlockReadyAt: Date.now() + 4 * 60 * 1000 + 37 * 1000
     });
 
-    // 4. Full blocked page screen
+    // 4. Upsell + rating bar (full height so footer & rating bar are visible)
+    await capturePopupState(browser, 'popup-rating-bar', {
+      enabled: true,
+      strictMode: true,
+      blockedSubreddits: ['memes'],
+      whitelistedProfiles: [],
+      blockedCount: 12,
+      ratingDismissed: false,
+      isPro: true,
+      lockEnabled: false,
+      lockCooldownMinutes: 5
+    }, 820);
+
+    // 5. Full blocked page screen
     await capturePage(browser, 'blocked-page', BLOCKED_URL, { width: 1280, height: 720 });
   } finally {
     await browser.close();
