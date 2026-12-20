@@ -83,8 +83,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       headers: { 'Accept': 'application/json, text/plain, */*' }
     })
       .then(async (res) => {
-        // If Reddit explicitly redirects to an adult/over18 warning page
-        if (res.redirected || (res.url && res.url.includes('over18'))) {
+        // Only treat redirects to an explicit adult/over18 warning page as NSFW
+        if (res.url && res.url.includes('over18')) {
           subCache.set(sub, true);
           sendResponse({ isNSFW: true });
           return;
@@ -92,6 +92,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
         if (!res.ok) {
           // Unauthenticated fetch blocked by Reddit (e.g. 403/429) -> let DOM selectors verify without caching
+          sendResponse({ isNSFW: false });
+          return;
+        }
+
+        const contentType = res.headers.get('content-type') || '';
+        if (!contentType.includes('application/json')) {
+          // Non-JSON response (e.g. Reddit HTML challenge page) -> let DOM selectors verify without caching
           sendResponse({ isNSFW: false });
           return;
         }
@@ -129,7 +136,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       headers: { 'Accept': 'application/json, text/plain, */*' }
     })
       .then(async (res) => {
-        if (res.redirected || (res.url && res.url.includes('over18'))) {
+        // Only treat redirects to an explicit adult/over18 warning page as NSFW
+        if (res.url && res.url.includes('over18')) {
           subCache.set(`u_${user}`, true);
           sendResponse({ isNSFW: true });
           return;
@@ -137,6 +145,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
         if (!res.ok) {
           // Unauthenticated fetch blocked by Reddit (e.g. 403/429) -> let DOM selectors verify without caching
+          sendResponse({ isNSFW: false });
+          return;
+        }
+
+        const contentType = res.headers.get('content-type') || '';
+        if (!contentType.includes('application/json')) {
+          // Non-JSON response (e.g. Reddit HTML challenge page) -> let DOM selectors verify without caching
           sendResponse({ isNSFW: false });
           return;
         }

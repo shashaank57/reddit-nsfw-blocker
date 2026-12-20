@@ -295,6 +295,125 @@ console.log('\n📦 Test Suite 9: Pro Password Lock & PBKDF2 Auth');
     assert.strictEqual(formatRemainingMs(3661000), '01:01:01');
   });
 
+  // --- 10. SPA Navigation & Stale Block Reason Regression Tests ---
+  console.log('\n📦 Test Suite 10: SPA Navigation & Stale Block Reason');
+
+  test('Clears lastBlockReason on SPA URL change so old NSFW sub does not bleed onto new page', () => {
+    let pageBlocked = false;
+    let lastBlockReason = '';
+    let lastCheckedPath = '/r/oldnsfwsub/';
+
+    function normalizePath(p) {
+      return (p || '').toLowerCase().replace(/\/+$/, '');
+    }
+
+    function triggerPageBlock(reason) {
+      const isSpecificReason = reason && (reason.includes("Subreddit 'r/") || reason.includes('blocklist'));
+      const isCurrentSpecific = lastBlockReason && (lastBlockReason.includes("Subreddit 'r/") || lastBlockReason.includes('blocklist'));
+      if (pageBlocked && isCurrentSpecific && !isSpecificReason) return;
+      const wasBlocked = pageBlocked;
+      pageBlocked = true;
+      if (reason && (!wasBlocked || isSpecificReason || !isCurrentSpecific)) {
+        lastBlockReason = reason;
+      }
+    }
+
+    function onURLChange(nextPath) {
+      if (normalizePath(nextPath) !== normalizePath(lastCheckedPath)) {
+        lastCheckedPath = nextPath;
+        lastBlockReason = '';
+        pageBlocked = false;
+      }
+    }
+
+    triggerPageBlock("Subreddit 'r/oldnsfwsub' is an 18+ NSFW subreddit.");
+    assert.strictEqual(pageBlocked, true);
+    assert.ok(lastBlockReason.includes('r/oldnsfwsub'));
+
+    // Navigate via SPA to a different post that triggers a generic/post-level block
+    onURLChange('/r/PublicFreakout/comments/abc123/test/');
+    assert.strictEqual(pageBlocked, false);
+    assert.strictEqual(lastBlockReason, '');
+
+    triggerPageBlock('This specific post is marked 18+ NSFW.');
+    assert.strictEqual(lastBlockReason, 'This specific post is marked 18+ NSFW.');
+    assert.ok(!lastBlockReason.includes('oldnsfwsub'));
+  });
+
+  test('Does not full-page block search pages even when stale NSFW meta/app attributes exist', () => {
+    function shouldFullPageBlockOnSearch({ pathname, hasStaleMeta, hasStaleAppAttr }) {
+      const isSearchOrFeed = pathname === '/' || pathname.includes('/search') || pathname.includes('/r/all') || pathname.includes('/r/popular');
+      if (isSearchOrFeed) return false;
+      return Boolean(hasStaleMeta || hasStaleAppAttr);
+    }
+
+    assert.strictEqual(
+      shouldFullPageBlockOnSearch({ pathname: '/search/', hasStaleMeta: true, hasStaleAppAttr: true }),
+      false
+    );
+    assert.strictEqual(
+      shouldFullPageBlockOnSearch({ pathname: '/r/some_sub/', hasStaleMeta: true, hasStaleAppAttr: false }),
+      true
+    );
+  });
+
+  // --- 11. API Redirect / Challenge Safety & Single-Post Scoping ---
+  console.log('\n📦 Test Suite 11: API Challenge Safety & Single-Post Scoping');
+
+  test('Only treats over18 URLs as NSFW and ignores non-JSON challenge responses', () => {
+    function classifyFetchResponse(res, jsonBody = null) {
+      if (res.url && res.url.includes('over18')) {
+        return { isNSFW: true, cache: true };
+      }
+      if (!res.ok) {
+        return { isNSFW: false, cache: false };
+      }
+      if (!(res.contentType || '').includes('application/json')) {
+        return { isNSFW: false, cache: false };
+      }
+      const isNSFW = Boolean(
+        jsonBody?.data?.over18 ||
+        jsonBody?.data?.over_18 ||
+        jsonBody?.data?.whitelist_status === 'promo_adult_nsfw'
+      );
+      return { isNSFW, cache: true };
+    }
+
+    assert.deepStrictEqual(
+      classifyFetchResponse({ redirected: true, url: 'https://www.reddit.com/r/sub/?js_challenge=1', ok: true, contentType: 'text/html' }),
+      { isNSFW: false, cache: false }
+    );
+    assert.deepStrictEqual(
+      classifyFetchResponse({ redirected: false, url: 'https://www.reddit.com/r/sub/about.json', ok: true, contentType: 'text/html' }),
+      { isNSFW: false, cache: false }
+    );
+    assert.deepStrictEqual(
+      classifyFetchResponse({ redirected: true, url: 'https://www.reddit.com/over18?dest=...', ok: true, contentType: 'text/html' }),
+      { isNSFW: true, cache: true }
+    );
+    assert.deepStrictEqual(
+      classifyFetchResponse({ redirected: false, url: 'https://www.reddit.com/r/sub/about.json', ok: true, contentType: 'application/json' }, { data: { over18: true } }),
+      { isNSFW: true, cache: true }
+    );
+  });
+
+  test('Scopes single-post NSFW check to target post ID and ignores unrelated sidebar post', () => {
+    function isSinglePostBlocked(pathname, posts) {
+      const m = pathname.match(/\/comments\/([a-z0-9]+)/i);
+      const targetId = m ? `t3_${m[1].toLowerCase()}` : null;
+      const target = targetId ? posts.find((p) => p.id.toLowerCase() === targetId) : null;
+      if (!target) return false;
+      return Boolean(target.nsfw);
+    }
+
+    const posts = [
+      { id: 't3_sfw123', nsfw: false },
+      { id: 't3_sidebar999', nsfw: true }
+    ];
+    assert.strictEqual(isSinglePostBlocked('/r/programming/comments/sfw123/test/', posts), false);
+    assert.strictEqual(isSinglePostBlocked('/r/programming/comments/sidebar999/test/', posts), true);
+  });
+
   console.log('\n========================================');
   console.log(`📊 Test Results: ${passed} Passed, ${failed} Failed`);
   console.log('========================================\n');

@@ -5,6 +5,8 @@ const assert = require('assert');
 
 const browserArg = process.argv.find((a) => a.startsWith('--browser='));
 const TARGET_BROWSER = (browserArg ? browserArg.split('=')[1] : (process.env.BROWSER || 'chrome')).toLowerCase();
+const filterArg = process.argv.find((a) => a.startsWith('--filter='));
+const TEST_FILTER = filterArg ? filterArg.split('=').slice(1).join('=').toLowerCase() : '';
 const IS_FIREFOX = TARGET_BROWSER === 'firefox';
 const FIREFOX_EXTENSION_ID = 'reddit-nsfw-blocker@extension.local';
 const FIREFOX_TEST_UUID = '11111111-2222-3333-4444-555555555555';
@@ -76,6 +78,9 @@ async function runBrowserTests() {
   }
 
   async function runTestCase(name, testFn) {
+    if (TEST_FILTER && !name.toLowerCase().includes(TEST_FILTER)) {
+      return;
+    }
     const page = await browser.newPage();
     await page.setViewport({ width: 1280, height: 800 });
     try {
@@ -147,11 +152,56 @@ async function runBrowserTests() {
       assert.strictEqual(overlay, null, 'Overlay should NOT be present on r/programming');
     });
 
-    await runTestCase('POSITIVE: Blocks dedicated 18+ subreddit (r/HeatAddiction)', async (p) => {
+    await runTestCase('POSITIVE: Blocks 18+ subreddit (r/HeatAddiction), clears overlay on SPA /search/, and never leaks reason', async (p) => {
+      // 1. Verify 18+ subreddit is blocked with its own reason
       await p.goto('https://www.reddit.com/r/HeatAddiction/', { waitUntil: 'networkidle2', timeout: 20000 });
-      await p.waitForSelector('#rnb-nsfw-block-overlay', { timeout: 8000 });
+      const initialHandle = await p.waitForSelector('#rnb-nsfw-block-overlay .rnb-reason-desc', { timeout: 8000 });
       const isBlockedClass = await p.evaluate(() => document.documentElement.classList.contains('rnb-blocked'));
       assert.strictEqual(isBlockedClass, true, 'html.rnb-blocked must be applied on 18+ subreddit');
+      const initialReason = await p.evaluate((el) => el.textContent || '', initialHandle);
+      assert.ok(initialReason.toLowerCase().includes('heataddiction'), `Expected initial reason to mention heataddiction, got "${initialReason}"`);
+
+      // 2. Simulate SPA navigation to /search/ while stale NSFW meta/app attributes remain in DOM
+      await p.evaluate(() => {
+        const meta = document.createElement('meta');
+        meta.setAttribute('name', 'is-nsfw');
+        meta.setAttribute('content', 'true');
+        meta.setAttribute('data-rnb-test', 'stale');
+        document.head.appendChild(meta);
+        const app = document.querySelector('shreddit-app');
+        if (app) app.setAttribute('is-nsfw', 'true');
+        history.pushState({}, '', '/search/?q=programming');
+      });
+      await new Promise((r) => setTimeout(r, 1500));
+
+      const overlayOnSearch = await p.$('#rnb-nsfw-block-overlay');
+      assert.strictEqual(overlayOnSearch, null, 'Overlay must be removed on /search/ even with stale NSFW attributes');
+
+      // 3. Navigate to a real SFW subreddit and post with an unrelated sidebar NSFW post; verify it stays unblocked for 5s
+      await p.goto('https://www.reddit.com/r/programming/', { waitUntil: 'networkidle2', timeout: 20000 });
+      await new Promise((r) => setTimeout(r, 1000));
+      const overlayOnSfw = await p.$('#rnb-nsfw-block-overlay');
+      assert.strictEqual(overlayOnSfw, null, 'Overlay must NOT reappear on SFW subreddit after visiting NSFW sub');
+
+      const firstPostLink = await p.$eval('a[href*="/comments/"]', (el) => el.href).catch(() => null);
+      if (firstPostLink) {
+        await p.goto(firstPostLink, { waitUntil: 'networkidle2', timeout: 20000 });
+        await p.evaluate(() => {
+          const sidebarNsfw = document.createElement('shreddit-post');
+          sidebarNsfw.id = 't3_othernsfw';
+          sidebarNsfw.setAttribute('nsfw', '');
+          document.body.appendChild(sidebarNsfw);
+        });
+        await new Promise((r) => setTimeout(r, 5000));
+        const overlayOnSfwPost = await p.$('#rnb-nsfw-block-overlay');
+        assert.strictEqual(overlayOnSfwPost, null, 'SFW post must NOT be blocked by unrelated NSFW post in DOM');
+      }
+
+      // 4. Open a real NSFW post and verify its reason never leaks heataddiction
+      await p.goto('https://www.reddit.com/r/PublicFreakout/comments/fors3n/nsfw/', { waitUntil: 'networkidle2', timeout: 20000 });
+      const newHandle = await p.waitForSelector('#rnb-nsfw-block-overlay .rnb-reason-desc', { timeout: 8000 });
+      const newReason = await p.evaluate((el) => el.textContent || '', newHandle);
+      assert.ok(!newReason.toLowerCase().includes('heataddiction'), `Stale reason leaked onto new page: "${newReason}"`);
     });
 
     // ==========================================
@@ -251,6 +301,17 @@ async function runBrowserTests() {
           return Boolean(rm && rm.classList.contains('disabled'));
         });
         assert.strictEqual(removeDisabled, true, 'Remove button on custom blocklist tags must remain disabled when locked');
+
+        // Verify the blocking overlay does NOT show the removed Password Lock notice while locked
+        const lockCheckPage = await browser.newPage();
+        try {
+          await lockCheckPage.goto('https://www.reddit.com/r/PublicFreakout/comments/fors3n/nsfw/', { waitUntil: 'networkidle2', timeout: 20000 });
+          await lockCheckPage.waitForSelector('#rnb-nsfw-block-overlay', { timeout: 8000 });
+          const lockNotice = await lockCheckPage.$('#rnb-nsfw-block-overlay .rnb-lock-notice');
+          assert.strictEqual(lockNotice, null, 'Blocking overlay must NOT render .rnb-lock-notice when locked');
+        } finally {
+          await lockCheckPage.close().catch(() => {});
+        }
 
         // 2. Reject wrong password
         await p.type('#unlock-password-input', 'wrongpass');

@@ -34,6 +34,7 @@
         removeOverlay();
         unfilterFeedPosts();
         pageBlocked = false;
+        lastBlockReason = '';
       } else {
         onURLChange();
         scanPage();
@@ -96,21 +97,26 @@
     };
 
     window.addEventListener('popstate', onURLChange);
+    window.addEventListener('pageshow', (event) => {
+      if (event.persisted) {
+        onURLChange();
+      }
+    });
 
     // 4. Observe dynamic changes (Shreddit web components, infinite scroll, attribute updates, DOM wipes)
     const observer = new MutationObserver(() => {
       if (!settings.enabled) return;
 
+      if (normalizePath(window.location.pathname) !== normalizePath(lastCheckedPath)) {
+        onURLChange();
+        return;
+      }
+
       if (pageBlocked) {
         // Ensure overlay is never wiped out by Reddit's async rendering / DOM hydration
         ensureOverlayInDOM();
       } else {
-        // Re-check URL if path changed dynamically without pushState
-        if (normalizePath(window.location.pathname) !== normalizePath(lastCheckedPath)) {
-          onURLChange();
-        } else {
-          scanPage();
-        }
+        scanPage();
       }
     });
 
@@ -146,6 +152,7 @@
       lastCheckedPath = window.location.pathname;
       pageCountIncremented = false;
       currentSubredditChecked = null;
+      lastBlockReason = '';
 
       // Only remove overlay when actually navigating away to a different URL
       if (pageBlocked) {
@@ -156,6 +163,11 @@
 
     // Check user blocklist & query API for subreddit NSFW flag
     checkURLAndAPI();
+
+    // Also scan current DOM immediately on route transitions (e.g. bfcache/cached SPA views)
+    if (newPath !== oldPath && !pageBlocked) {
+      scanPage();
+    }
   }
 
   function extractSubredditName(pathname) {
@@ -236,6 +248,86 @@
     if (pageBlocked || !settings.enabled) return;
 
     const pathname = window.location.pathname.toLowerCase();
+    const isSearchOrFeed = pathname === '/' || pathname.includes('/search') || pathname.includes('/r/all') || pathname.includes('/r/popular');
+    const isUserProfile = pathname.startsWith('/user/') || pathname.startsWith('/u/');
+    const isSinglePostPage = pathname.includes('/comments/') || pathname.includes('/post/');
+
+    // If on a main feed or search page, do not trigger full page block (even if stale SPA meta/attributes linger).
+    // Instead, filter individual search/feed posts when Strict Mode is enabled.
+    if (isSearchOrFeed) {
+      if (settings.strictMode) {
+        filterFeedPosts();
+      }
+      return;
+    }
+
+    // On single post pages (subreddit post threads or user profile comment threads),
+    // evaluate the target post BEFORE global meta/shreddit-app checks so stale SPA attributes
+    // from a previously visited NSFW subreddit cannot false-positive block an SFW post.
+    if (isSinglePostPage) {
+      const postIdMatch = pathname.match(/\/comments\/([a-z0-9]+)/i);
+      const targetPostId = postIdMatch ? `t3_${postIdMatch[1].toLowerCase()}` : null;
+      const targetPostEl = targetPostId ? document.getElementById(targetPostId) : null;
+      const mainPost =
+        targetPostEl ||
+        document.querySelector('shreddit-post[view-context="CommentsPage"]') ||
+        document.querySelector('main shreddit-post');
+
+      const postScopedNSFWSelectors =
+        'shreddit-content-tags[nsfw], ' +
+        'shreddit-content-tags[is-nsfw], ' +
+        '.text-category-nsfw, ' +
+        'span.text-category-nsfw, ' +
+        '[icon-name="nsfw-fill"], ' +
+        '[data-tag="nsfw"], ' +
+        '.expando-gate--nsfw, ' +
+        '.nsfw-stamp';
+
+      let isMainPostNSFW = false;
+      if (mainPost) {
+        const isTargetPost = !targetPostId || (mainPost.id || '').toLowerCase() === targetPostId || !targetPostEl;
+        if (isTargetPost) {
+          isMainPostNSFW =
+            hasTruthyAttribute(mainPost, 'nsfw') ||
+            hasTruthyAttribute(mainPost, 'is-nsfw') ||
+            hasTruthyAttribute(mainPost, 'over18') ||
+            Boolean(mainPost.querySelector(postScopedNSFWSelectors));
+        }
+      }
+
+      const isPageGateNSFW = document.querySelector(
+        '#over18-notice, ' +
+        'form#over18-notice, ' +
+        '.over18-interstitial, ' +
+        '[data-testid="content-gate"], ' +
+        'reddit-interstitial, ' +
+        'faceplate-modal[id*="over18"], ' +
+        'button[data-testid="over18-continue-button"], ' +
+        '.thing[data-nsfw="true"], ' +
+        '.thing.over18, ' +
+        '.thing.nsfw'
+      ) || (document.body && document.body.classList.contains('over18'));
+
+      if (isMainPostNSFW || isPageGateNSFW) {
+        triggerPageBlock('This specific post is marked 18+ NSFW.');
+        return;
+      }
+
+      const subHeader = document.querySelector('shreddit-subreddit-header');
+      if (subHeader && (hasTruthyAttribute(subHeader, 'is-nsfw') || hasTruthyAttribute(subHeader, 'nsfw'))) {
+        triggerPageBlock(getNSFWBlockReason(pathname));
+        return;
+      }
+
+      // If we found the specific target post and neither the post, subreddit header, nor an over18 gate is NSFW,
+      // don't fall through to global meta/app/sidebar selectors that may hold stale SPA state.
+      if (targetPostEl) {
+        if (settings.strictMode) {
+          filterFeedPosts();
+        }
+        return;
+      }
+    }
 
     // A. Check Meta Tags in <head> for adult page indicator
     const nsfwMeta = document.querySelector(
@@ -294,10 +386,6 @@
       'p.nsfw-warning'
     ];
 
-    const isSearchOrFeed = pathname === '/' || pathname.includes('/search') || pathname.includes('/r/all') || pathname.includes('/r/popular');
-    const isUserProfile = pathname.startsWith('/user/') || pathname.startsWith('/u/');
-    const isSinglePostPage = pathname.includes('/comments/') || pathname.includes('/post/');
-
     // Check if on an 18+ User Profile main feed (e.g. /user/username/)
     if (isUserProfile && !isSinglePostPage) {
       const userNSFWHeader = document.querySelector(
@@ -313,51 +401,6 @@
       return;
     }
 
-    // If on a main feed or search page, do not trigger full page block. Instead, filter individual search/feed posts.
-    if (isSearchOrFeed) {
-      if (settings.strictMode) {
-        filterFeedPosts();
-      }
-      return;
-    }
-
-    // On single post pages (subreddit post threads or user profile comment threads)
-    if (isSinglePostPage) {
-      const isPostNSFW = document.querySelector(
-        'shreddit-content-tags[nsfw], ' +
-        'shreddit-content-tags[is-nsfw], ' +
-        '.text-category-nsfw, ' +
-        'span.text-category-nsfw, ' +
-        '[icon-name="nsfw-fill"], ' +
-        'shreddit-post[nsfw], ' +
-        'shreddit-post[is-nsfw="true"], ' +
-        'shreddit-post[over18], ' +
-        '#over18-notice, ' +
-        'form#over18-notice, ' +
-        '.over18-interstitial, ' +
-        '[data-testid="content-gate"], ' +
-        'reddit-interstitial, ' +
-        'faceplate-modal[id*="over18"], ' +
-        'button[data-testid="over18-continue-button"], ' +
-        '.expando-gate--nsfw, ' +
-        '.thing[data-nsfw="true"], ' +
-        '.thing.over18, ' +
-        '.thing.nsfw, ' +
-        '[data-testid="post-container"] [data-tag="nsfw"]'
-      ) || (document.body && document.body.classList.contains('over18'));
-
-      if (isPostNSFW) {
-        triggerPageBlock('This specific post is marked 18+ NSFW.');
-        return;
-      }
-
-      const subHeader = document.querySelector('shreddit-subreddit-header');
-      if (subHeader && (hasTruthyAttribute(subHeader, 'is-nsfw') || hasTruthyAttribute(subHeader, 'nsfw'))) {
-        triggerPageBlock(getNSFWBlockReason(pathname));
-        return;
-      }
-    }
-
     // Evaluate subreddit/user level selectors for full page block
     for (const selector of pageNSFWSelectors) {
       if (document.querySelector(selector)) {
@@ -367,8 +410,15 @@
     }
 
     // Modern Reddit "Mature Content" modal gate (rpl-modal-card for logged-out age verification)
+    // Only block if the modal is actually open/visible — Reddit leaves hidden templates in the DOM on SFW pages too.
     const modalCards = document.querySelectorAll('rpl-modal-card');
     for (const card of modalCards) {
+      const dialogParent = card.closest('dialog');
+      if (dialogParent && !dialogParent.hasAttribute('open')) continue;
+      if (card.closest('[hidden], [aria-hidden="true"]')) continue;
+      const modalStyle = window.getComputedStyle(card);
+      if (modalStyle.display === 'none' || modalStyle.visibility === 'hidden') continue;
+
       const titleEl = card.querySelector('[slot="title"], h1, h2, h3');
       const titleText = (titleEl ? titleEl.textContent : '').trim().toLowerCase();
       const cardText = (card.textContent || '').toLowerCase();
@@ -395,8 +445,8 @@
       }
     }
 
-    // E. Scan page script state for embedded "over18":true or "isNsfw":true (Only on specific subreddit / post pages, not user profiles)
-    if (!isSearchOrFeed && !isUserProfile) {
+    // E. Scan page script state for embedded "over18":true or "isNsfw":true (Only on dedicated subreddit pages, not search/feed/user/single-post)
+    if (!isSearchOrFeed && !isUserProfile && !isSinglePostPage) {
       const scripts = document.querySelectorAll('script');
       for (const script of scripts) {
         const text = script.textContent;
@@ -507,8 +557,9 @@
       return; // Keep the more specific reason
     }
 
+    const wasBlocked = pageBlocked;
     pageBlocked = true;
-    if (reason && (isSpecificReason || !isCurrentSpecific)) {
+    if (reason && (!wasBlocked || isSpecificReason || !isCurrentSpecific)) {
       lastBlockReason = reason;
     }
 
