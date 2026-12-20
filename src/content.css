@@ -101,24 +101,6 @@
   box-shadow: 0 6px 20px rgba(255, 69, 0, 0.5) !important;
 }
 
-/* Password Lock Active Notice */
-#rnb-nsfw-block-overlay .rnb-lock-notice {
-  width: 100% !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  gap: 8px !important;
-  padding: 10px 16px !important;
-  margin-bottom: 16px !important;
-  border-radius: 9999px !important;
-  background-color: rgba(248, 81, 73, 0.12) !important;
-  border: 1px solid rgba(248, 81, 73, 0.35) !important;
-  color: #ff7b72 !important;
-  font-size: 0.85rem !important;
-  font-weight: 600 !important;
-  box-sizing: border-box !important;
-}
-
 /* Secondary Button: Leave a Review (Muted Gold) */
 #rnb-nsfw-block-overlay .rnb-btn-review {
   background-color: rgba(210, 153, 34, 0.16) !important;

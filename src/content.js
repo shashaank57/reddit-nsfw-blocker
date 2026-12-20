@@ -175,10 +175,6 @@
     return sub && SFW_WHITELIST_SUBS.includes(sub.toLowerCase());
   }
 
-  function isLockActive() {
-    return Boolean(settings.isPro && settings.lockEnabled);
-  }
-
   function checkURLAndAPI() {
     if (!settings.enabled) return;
     const pathname = window.location.pathname.toLowerCase();
@@ -650,11 +646,6 @@
       reviewLink.appendChild(reviewText);
 
       btnGroup.appendChild(homeLink);
-
-      if (isLockActive()) {
-        btnGroup.appendChild(createLockNotice());
-      }
-
       btnGroup.appendChild(reviewLink);
       btnGroup.appendChild(kofiLink);
       btnGroup.appendChild(feedbackLink);
@@ -678,57 +669,7 @@
       if (descEl && descEl.textContent !== lastBlockReason) {
         descEl.textContent = lastBlockReason;
       }
-
-      // Keep lock notice synced with current lock state
-      const btnGroup = overlay.querySelector('.rnb-btn-group');
-      if (btnGroup) {
-        const existingLock = btnGroup.querySelector('.rnb-lock-notice');
-        const homeBtn = btnGroup.querySelector('.rnb-btn-primary');
-
-        if (isLockActive()) {
-          if (!existingLock) {
-            const notice = createLockNotice();
-            if (homeBtn && homeBtn.nextSibling) {
-              btnGroup.insertBefore(notice, homeBtn.nextSibling);
-            } else {
-              btnGroup.appendChild(notice);
-            }
-          }
-        } else if (existingLock) {
-          existingLock.remove();
-        }
-      }
     }
-  }
-
-  function createLockNotice() {
-    const badge = document.createElement('div');
-    badge.className = 'rnb-lock-notice';
-
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('width', '15');
-    svg.setAttribute('height', '15');
-    svg.setAttribute('viewBox', '0 0 24 24');
-    svg.setAttribute('fill', 'none');
-    svg.setAttribute('stroke', 'currentColor');
-    svg.setAttribute('stroke-width', '2');
-    svg.setAttribute('stroke-linecap', 'round');
-    svg.setAttribute('stroke-linejoin', 'round');
-    const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-    rect.setAttribute('x', '3');
-    rect.setAttribute('y', '11');
-    rect.setAttribute('width', '18');
-    rect.setAttribute('height', '11');
-    rect.setAttribute('rx', '2');
-    rect.setAttribute('ry', '2');
-    const shackle = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    shackle.setAttribute('d', 'M7 11V7a5 5 0 0 1 10 0v4');
-    svg.appendChild(rect);
-    svg.appendChild(shackle);
-
-    badge.appendChild(svg);
-    badge.appendChild(document.createTextNode(' Unblocking disabled by Password Lock'));
-    return badge;
   }
 
   function removeOverlay() {

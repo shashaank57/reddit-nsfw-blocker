@@ -1,6 +1,6 @@
 {
   "name": "reddit-nsfw-blocker",
-  "version": "1.1.1",
+  "version": "1.1.3",
   "description": "Block NSFW subreddits, posts, and adult content on Reddit for Chrome and Firefox.",
   "main": "src/background.js",
   "scripts": {
@@ -10,6 +10,7 @@
     "test:browser:all": "node tests/e2e-browser.test.js && node tests/e2e-browser.test.js --browser=firefox",
     "test:visual": "node scripts/capture-visuals.js",
     "build": "node scripts/build.js",
+    "bump": "node scripts/bump.js",
     "generate-icons": "node scripts/render-pro-icon.js",
     "generate-experimental": "node scripts/render-experimental-icon.js"
   },

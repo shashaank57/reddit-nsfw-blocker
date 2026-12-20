@@ -160,8 +160,8 @@ document.addEventListener('DOMContentLoaded', () => {
     toggleEnabled.checked = isEnabled;
     toggleStrict.checked = isEnabled ? savedStrictMode : false;
 
-    subredditInput.disabled = locked;
-    addBtn.disabled = locked;
+    subredditInput.disabled = false;
+    addBtn.disabled = false;
     resetStatsBtn.disabled = locked;
 
     // Pro section state
@@ -175,7 +175,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (locked) {
       proBadge.textContent = 'LOCKED';
       proBadge.classList.add('locked');
-      lockStatusDesc.textContent = 'Enter your password to change protection or edit your blocklist';
+      lockStatusDesc.textContent = 'Enter your password to change protection or remove blocked subreddits';
     } else if (isPro) {
       proBadge.textContent = 'PRO';
       proBadge.classList.remove('locked');
@@ -183,7 +183,7 @@ document.addEventListener('DOMContentLoaded', () => {
     } else {
       proBadge.textContent = 'PRO';
       proBadge.classList.remove('locked');
-      lockStatusDesc.textContent = 'Prevent disabling protection or editing your blocklist';
+      lockStatusDesc.textContent = 'Prevent disabling protection or removing blocked subreddits';
     }
 
     updateCooldownUI();
@@ -277,10 +277,6 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   function addSubreddit() {
-    if (isLockActive()) {
-      showLockFeedback('Unlock with your password to modify the blocklist.');
-      return;
-    }
     let value = subredditInput.value.trim().toLowerCase();
     if (!value) return;
 

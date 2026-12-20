@@ -224,17 +224,33 @@ async function runBrowserTests() {
 
         await p.waitForSelector('#lock-active:not(.hidden)', { timeout: 5000 });
 
-        // Verify controls are disabled while locked
+        // Verify controls are disabled while locked (adding to custom blocklist remains allowed)
         const disabledState = await p.evaluate(() => ({
           toggleEnabled: document.getElementById('toggle-enabled').disabled,
           toggleStrict: document.getElementById('toggle-strict').disabled,
           subredditInput: document.getElementById('subreddit-input').disabled,
+          addBtn: document.getElementById('add-btn').disabled,
           resetStats: document.getElementById('reset-stats-btn').disabled
         }));
         assert.strictEqual(disabledState.toggleEnabled, true, 'Master toggle must be disabled when locked');
         assert.strictEqual(disabledState.toggleStrict, true, 'Strict mode toggle must be disabled when locked');
-        assert.strictEqual(disabledState.subredditInput, true, 'Subreddit input must be disabled when locked');
+        assert.strictEqual(disabledState.subredditInput, false, 'Subreddit input must stay enabled for adding when locked');
+        assert.strictEqual(disabledState.addBtn, false, 'Add button must stay enabled when locked');
         assert.strictEqual(disabledState.resetStats, true, 'Reset stats button must be disabled when locked');
+
+        // Verify adding a subreddit works while locked, but removal stays disabled
+        await p.type('#subreddit-input', 'lockedtest');
+        await p.click('#add-btn');
+        await p.waitForFunction(
+          () => Array.from(document.querySelectorAll('#sub-tags .tag')).some((t) => t.textContent.includes('r/lockedtest')),
+          { timeout: 5000 }
+        );
+        const removeDisabled = await p.evaluate(() => {
+          const tag = Array.from(document.querySelectorAll('#sub-tags .tag')).find((t) => t.textContent.includes('r/lockedtest'));
+          const rm = tag ? tag.querySelector('.remove-btn') : null;
+          return Boolean(rm && rm.classList.contains('disabled'));
+        });
+        assert.strictEqual(removeDisabled, true, 'Remove button on custom blocklist tags must remain disabled when locked');
 
         // 2. Reject wrong password
         await p.type('#unlock-password-input', 'wrongpass');
